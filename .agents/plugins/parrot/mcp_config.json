@@ -1,0 +1,40 @@
+{
+  "mcpServers": {
+    "parrot-bounded-source": {
+      "command": "parrot",
+      "args": [
+        "mcp-local",
+        "bounded-source",
+        "--config",
+        ".parrot/mcp-toolkits.yaml"
+      ]
+    },
+    "parrot-memory": {
+      "command": "parrot",
+      "args": [
+        "mcp-local",
+        "memory",
+        "--config",
+        ".parrot/mcp-toolkits.yaml"
+      ]
+    },
+    "parrot-sdd-coder": {
+      "command": "parrot",
+      "args": [
+        "mcp-local",
+        "sdd-coder",
+        "--config",
+        ".parrot/mcp-toolkits.yaml"
+      ]
+    },
+    "parrot-targeted-writer": {
+      "command": "parrot",
+      "args": [
+        "mcp-local",
+        "targeted-writer",
+        "--config",
+        ".parrot/mcp-toolkits.yaml"
+      ]
+    }
+  }
+}

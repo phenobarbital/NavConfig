@@ -101,7 +101,8 @@ stabilization fixes for a frozen release candidate.
 ### 2. Read the Spec
 Read the spec file provided by the user (e.g., `sdd/specs/<feature>.spec.md`).
 - If spec is not `status: approved`, warn and ask to confirm.
-- Extract: Feature ID, title, module breakdown, acceptance criteria, dependencies.
+- Extract: Feature ID, title, module breakdown, acceptance criteria, dependencies, and the §3
+  `#### Necessity Ladder` table when the spec has one.
 
 ### 2b. Advisory Decision-Audit Check
 
@@ -119,6 +120,14 @@ Analyze the spec and identify atomic tasks:
 - One task per module, class, or distinct deliverable.
 - Order tasks to respect implementation dependencies.
 - Aim for tasks completable in 1–4 hours each.
+
+**Necessity Ladder is binding (FEAT-908).** When the spec has a §3 `#### Necessity Ladder`
+table, each task's `## Scope` opens with its module's row as
+`**Ladder**: <rung> · reuses <evidence> · est. <n> LOC`. A task never adds a public symbol, a
+file or a dependency that the spec's Interface Skeletons, §6 Edit Sites and §7 External
+Dependencies do not declare: stop and report it in the §6 output as a spec gap instead of
+decomposing around it. A module at R2–R6 gets no CREATE row in "Files to Create / Modify".
+A spec without the table decomposes as before.
 
 **Documentation task (FEAT-801).** When the spec's `docs.policy` is `required`, emit exactly one
 task *Documentation — <pages>* that creates/updates the listed `wiki/` pages from
@@ -472,6 +481,17 @@ is an error, unless `sdd/config.json` sets `test_command` (FEAT-633 rev 0.8
 C29): that command runs instead of `select_tests`, so `check_task_graph` only
 warns `non-pytest-validation-command`. Write the narrowest command of the
 repository's own runner for the task's tests either way.
+
+#### Numbered migration placeholder (`<NNN>`)
+
+- A `CREATE` target may carry one literal `<NNN>` in its **file name** (e.g. `migrations/<NNN>_add_users.sql`); it
+  matches ASCII digits (`[0-9]+`). The rest of the path stays exact: no globs (`*`, `?`, `[]`, `{}`), no `<NNN>` in a
+  directory component, no second `<NNN>`, never on a `MODIFY` target.
+- Each placeholder authorizes at most one changed file; exact declarations win over placeholders; protected paths
+  (`sdd/tasks/`, `sdd/ledger/`, `.claude/` agent config) stay refused.
+- Serialize parallel tasks that declare `<NNN>` in the same directory (`depends_on` or `parallel: false`) so they cannot
+  pick the same migration number (`check_task_graph` warns `parallel-placeholder-collision`).
+- Never put `<NNN>` in a Validation Command or test-contract target.
 
 #### Complexity Contract (mandatory, per task)
 

@@ -61,6 +61,24 @@ together on the feature branch. The manual (no-command) procedure is in
 `/sdd-done FEAT-<NNN>` verifies every task, snapshots the ledger, pushes, and
 opens a PR against `base_branch` (`--merge` merges directly; it never merges into `main`).
 
+**Sandbox-deferred tests.** A sandboxed worker records each required check it could
+not run in the task's Completion Note: the test ID (or a bounded suite when
+collection failed), the project validation command and the specific missing
+prerequisite, marked pending host verification; the task is closed `partial`, not
+`verified`. Ordinary failures remain failures.
+During `/sdd-done`, the host runs the usual configured test command (or the normal
+feature-tier selection) once from the feature checkout, then runs explicitly every
+deferred test the results do not show as executed. A skip, deselection, cached worker
+result or zero collection is not evidence. A confirmed missing prerequisite is
+reported as an environment error with a rerun command; an assertion or unexplained
+import/collection error remains a failure. A required check that never ran blocks
+verification.
+
+**Local configuration.** A fresh worktree checkout does not automatically inherit
+ignored local config. The operator supplies host prerequisites in the project's
+normal way; never copy credentials, change the visibility of `env/`, weaken sandbox
+isolation or add a global skip.
+
 ---
 
 ## Task Artifact Format
@@ -410,7 +428,7 @@ The SDD workflow is unified across all three developer platforms:
 | `/sdd-explain <target>` | `sdd-explain` | Code-grounded architectural map or deep implementation trace |
 | `/sdd-status` | `sdd-status` | Show task index status board across all per-spec indexes |
 | `/sdd-next` | `sdd-next` | Suggest next unblocked tasks to assign |
-| `/sdd-fix [issue-id]` | `sdd-fix` | Drain the work ledger: plan-fix, claim, route to the Fast or SDD lane, close by evidence, release the rest |
+| `/sdd-fix [issue-id]` | `sdd-fix` | Drain the work ledger: plan-fix, claim, route to the Fast or SDD lane and hand each group to a detached `sdd-worker` (`parrot sdd launch worker … --tmux --detach`, capped by `fix_max_workers`); `lint`-only Fast-lane groups and `--inline` runs are built in the session; `/sdd-done` closes handed-off issues |
 | `/sdd-fromjira` | `sdd-fromjira` | Bootstrap an SDD brainstorm from a Jira ticket |
 | `/sdd-tojira` | `sdd-tojira` | Export an SDD specification to a Jira Story and subtasks |
 | `/sdd-insight` | `sdd-insight` | Analyze collaboration transcripts and repo-level SDD process adherence (ai-parrot monorepo only; `parrot sdd install` does not ship it) |

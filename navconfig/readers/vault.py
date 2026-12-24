@@ -96,7 +96,9 @@ class VaultReader(AbstractReader):
                 return response["data"]
             if self.version == 2:
                 response = self.client.secrets.kv.v2.read_secret_version(
-                    path=path, mount_point=self._mount
+                    path=path,
+                    mount_point=self._mount,
+                    raise_on_deleted_version=True,
                 )
                 return response["data"]["data"]
         except hvac.exceptions.InvalidPath:
@@ -138,7 +140,7 @@ class VaultReader(AbstractReader):
         try:
             data = self._read_document(secret_path)
         except Exception as e:  # pylint: disable=W0703
-            logger.debug("Vault get error for %s: %s", key, e)
+            logger.warning("Vault get error for %s: %s", key, e)
             return default
         if data is MISSING:
             return default
@@ -161,7 +163,7 @@ class VaultReader(AbstractReader):
         try:
             data = self._read_document(secret_path)
         except Exception as e:  # pylint: disable=W0703
-            logger.debug("Vault exists error for %s: %s", key, e)
+            logger.warning("Vault exists error for %s: %s", key, e)
             return False
         if data is MISSING:
             return False

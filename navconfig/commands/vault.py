@@ -231,7 +231,9 @@ class VaultWriter:
                 )
                 return dict(response["data"])
             response = self.client.secrets.kv.v2.read_secret_version(
-                path=self.path, mount_point=self.mount_point
+                path=self.path,
+                mount_point=self.mount_point,
+                raise_on_deleted_version=True,
             )
             return dict(response["data"]["data"])
         except self._hvac.exceptions.InvalidPath:

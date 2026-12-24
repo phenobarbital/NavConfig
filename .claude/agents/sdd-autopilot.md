@@ -98,14 +98,18 @@ can execute without asking questions.
 #### 1. Fetch Jira Context
 
 ```bash
-# Fetch ticket via Jira REST API (same pattern as /pr-review)
-curl -s -u "$JIRA_USERNAME:$JIRA_TOKEN" \
-  "$JIRA_SERVER_URL/rest/api/3/issue/$JIRA_KEY?expand=renderedFields" \
-  | jq '{
+# Fetch ticket via Jira REST API with the standard SDD credentials (as /sdd-fromjira):
+# JIRA_INSTANCE, JIRA_USERNAME and JIRA_API_TOKEN. Never print or log the token.
+# AC_FIELD: an acceptance-criteria custom field ID, only when the user supplied one. Without
+# it, acceptance_criteria is null and the criteria come from the description.
+JIRA_INSTANCE="${JIRA_INSTANCE%/}"
+curl -s -u "$JIRA_USERNAME:$JIRA_API_TOKEN" \
+  "$JIRA_INSTANCE/rest/api/3/issue/$JIRA_KEY?expand=renderedFields" \
+  | jq --arg ac "${AC_FIELD:-}" '{
     key: .key,
     summary: .fields.summary,
     description: .renderedFields.description,
-    acceptance_criteria: (.fields.customfield_10021 // .fields.customfield_10022 // .fields.customfield_10035),
+    acceptance_criteria: (if $ac == "" then null else .fields[$ac] end),
     type: .fields.issuetype.name,
     priority: .fields.priority.name,
     components: [.fields.components[].name],
@@ -154,7 +158,11 @@ enough detail that `sdd-worker` is pre-authorized to implement without asking:
 ##### a) Mandatory Pseudo-Code Sections
 
 Every section in "Architectural Design" must include pseudo-code with
-detailed comments, not just prose descriptions:
+detailed comments, not just prose descriptions.
+
+The example is a section of a sample feature's spec (an OAuth login for a toolkit). Its
+settings belong to that feature; the autopilot itself reads Jira only with `JIRA_INSTANCE`,
+`JIRA_USERNAME` and `JIRA_API_TOKEN` and needs no OAuth credentials:
 
 ```markdown
 ## 4. Architectural Design
@@ -194,9 +202,9 @@ async def handle_oauth_callback(request: web.Request) -> web.Response:
     # Exchange code for token
     token_response = await exchange_oauth_code(
         code=code,
-        redirect_uri=OAUTH_REDIRECT_URI,  # from env
-        client_id=JIRA_OAUTH_CLIENT_ID,
-        client_secret=JIRA_OAUTH_CLIENT_SECRET,
+        redirect_uri=settings.redirect_uri,  # the sample feature's own settings
+        client_id=settings.client_id,
+        client_secret=settings.client_secret,
     )
     
     # Store token
@@ -336,7 +344,7 @@ claude --agent sdd-worker --setting-sources project,local \
   -p "Implement all tasks for $FEAT_ID" \
   2>&1 | tee .autopilot/worker-output.log
 
-WORKER_EXIT=$?
+WORKER_EXIT=${PIPESTATUS[0]}  # `$?` would be tee's status
 if [[ $WORKER_EXIT -ne 0 ]]; then
     echo "❌ sdd-worker failed. Check .autopilot/worker-output.log"
     exit 1
@@ -388,7 +396,9 @@ claude --agent qa-runner \
   -p "Run test suite for $FEAT_ID. Execute: \
       1. Unit tests for all new/modified files \
       2. Integration tests if test fixtures exist \
-      3. Linting (ruff check + mypy) \
+      3. Lint with only the tools this repository configures (ruff, mypy): report an \
+         unconfigured tool as skipped (not configured); a configured one that fails or \
+         cannot run makes the verdict FAIL \
       Output report to .autopilot/qa-report.md \
       with verdict: PASS | FAIL" \
   2>&1 | tee .autopilot/qa-output.log
@@ -409,7 +419,7 @@ if [[ "$QA_VERDICT" != "PASS" ]]; then
     # Re-run QA once
     claude --agent qa-runner \
       --model sonnet \
-      -p "Re-run test suite for $FEAT_ID after fixes." \
+      -p "Re-run test suite for $FEAT_ID after fixes. Lint only the configured tools; report the others as skipped (not configured)." \
       2>&1 | tee .autopilot/qa-rerun-output.log
 
     QA_VERDICT=$(grep -oP '(?<=verdict:\s)(PASS|FAIL)' .autopilot/qa-report.md)
@@ -425,11 +435,14 @@ fi
 # Push feature branch
 git push origin HEAD
 
+# This feature's spec only: `sdd/specs/` holds every feature's spec.
+SPEC_FILE=$(jq -r --arg id "$FEAT_ID" 'select(.feature_id? == $id) | .spec' sdd/tasks/index/*.json | head -1)
+
 # Create PR against the flow's base_branch
 PR_URL=$(gh pr create \
   --base "$BASE_BRANCH" \
   --head "$(git branch --show-current)" \
-  --title "feat($FEAT_ID): $(cat sdd/specs/*.spec.md | head -1 | sed 's/# //')" \
+  --title "feat($FEAT_ID): $(grep -m1 '^# ' "${SPEC_FILE:-/dev/null}" | sed 's/^# //')" \
   --body-file .autopilot/review-report.md \
   2>&1)
 
@@ -439,12 +452,23 @@ echo "PR created: $PR_URL"
 # Stage 5: PR REVIEW against Jira AC (pr-review)
 # ──────────────────────────────────────────────
 # Extract Jira key from spec metadata
-JIRA_KEY=$(grep -oP '(?<=jira:\s)\S+' sdd/specs/*.spec.md || echo "")
+JIRA_KEY=$(grep -ohP '(?<=jira:\s)\S+' "${SPEC_FILE:-/dev/null}" | head -1)
 
-if [[ -n "$JIRA_KEY" ]]; then
+# /pr-review is optional: `parrot sdd install` does not ship it, so the stage runs only where the repository has it.
+if [[ -z "$JIRA_KEY" ]]; then
+    PR_REVIEW="⏭ skipped (no Jira key)"
+elif [[ ! -f .claude/commands/pr-review.md ]]; then
+    PR_REVIEW="⏭ skipped (/pr-review not installed)"
+else
     claude -p "/pr-review $PR_URL $JIRA_KEY --auto-draft" \
       2>&1 | tee .autopilot/pr-review-output.log
+    if [[ ${PIPESTATUS[0]} -eq 0 ]]; then  # `$?` would be tee's status
+        PR_REVIEW="✅"
+    else
+        PR_REVIEW="❌ failed (see .autopilot/pr-review-output.log)"
+    fi
 fi
+echo "Jira AC review: $PR_REVIEW"
 
 # ──────────────────────────────────────────────
 # Stage 6: NOTIFY
@@ -457,7 +481,7 @@ echo "
 ║  Review:      ✅ Approved (iter: $REVIEW_ITERATION)║
 ║  QA:          ✅ $QA_VERDICT                       ║
 ║  PR:          $PR_URL                             ║
-║  Jira review: $([ -n "$JIRA_KEY" ] && echo "✅" || echo "⏭ skipped") ║
+║  Jira review: $PR_REVIEW ║
 ╚══════════════════════════════════════════════════╝
 
 Next: Review and merge the PR.
@@ -466,7 +490,10 @@ Next: Review and merge the PR.
 
 ### Gate System
 
-Each stage produces a checkpoint file in `.autopilot/`:
+Each stage produces a checkpoint file in `.autopilot/`. It is local run output, never
+committed: ai-parrot's `.gitignore` carries `/.autopilot/`, and any other repository should add
+the same line (or put it in `.git/info/exclude`) before the first run. The review report reaches
+the PR through `--body-file`, so nothing in the directory needs to be committed:
 
 ```
 .autopilot/
@@ -576,8 +603,12 @@ You validate feature implementations. You do NOT fix code — you report issues.
       `TASK_FILES=$(jq -r '.tasks[].file' sdd/tasks/index/<feature-slug>.json); parrot sdd tests select --tier feature
       --base origin/<base_branch> $(printf -- '--task-file %s ' $TASK_FILES) --run` — the feature
       tier (mirror of directories ∪ declared Validation Commands ∪ core escalation); never a full-suite run
-   b. `ruff check` on modified files
-   c. `mypy --strict` on modified files (if mypy config exists)
+   b. `ruff check` on modified files, only when ruff is configured (`ruff.toml`, `.ruff.toml`
+      or `[tool.ruff]` in `pyproject.toml`)
+   c. `mypy --strict` on modified files, only when mypy is configured (`mypy.ini`, `.mypy.ini`,
+      `[mypy]` in `setup.cfg` or `[tool.mypy]` in `pyproject.toml`)
+   An unconfigured tool is reported as "⏭ skipped (not configured)" and does not fail QA; a
+   configured one that reports errors or cannot run makes the verdict FAIL.
 4. Verify acceptance criteria can be tested:
    - Each AC should have at least one test
    - Flag AC without test coverage
@@ -594,8 +625,8 @@ Write `.autopilot/qa-report.md`:
 ## Test Results
 - Unit tests: 15/15 passed
 - Integration tests: 3/3 passed
-- Linting: 0 errors, 2 warnings
-- Type checking: 0 errors
+- Linting: 0 errors, 2 warnings   (or "⏭ skipped (not configured)")
+- Type checking: 0 errors   (or "⏭ skipped (not configured)")
 
 ## Coverage
 - New code coverage: 87%
@@ -734,7 +765,7 @@ claude --agent code-reviewer -p "Review feat-071"
 
 # Human reviews code, then:
 /sdd-done FEAT-071
-/pr-review <PR_URL> PROJ-123
+/pr-review <PR_URL> PROJ-123   # optional: only where the repository provides /pr-review
 ```
 
 ### Background Execution (tmux)
@@ -783,8 +814,8 @@ On completion (success or failure), the autopilot can notify via:
 
 ```bash
 # Option 1: Jira comment
-curl -s -u "$JIRA_USERNAME:$JIRA_TOKEN" \
-  -X POST "$JIRA_SERVER_URL/rest/api/3/issue/$JIRA_KEY/comment" \
+curl -s -u "$JIRA_USERNAME:$JIRA_API_TOKEN" \
+  -X POST "${JIRA_INSTANCE%/}/rest/api/3/issue/$JIRA_KEY/comment" \
   -H "Content-Type: application/json" \
   -d "{\"body\": {\"type\": \"doc\", \"version\": 1, \"content\": [...]}}"
 
@@ -804,7 +835,7 @@ curl -s -X POST "$SLACK_WEBHOOK_URL" \
 | `.claude/commands/sdd-fromjira.md` | Command | Interactive Jira-seeded planner | exists |
 | `.claude/agents/sdd-autopilot.md` | Agent | Autonomous orchestrator (this doc) | exists |
 | `.claude/agents/qa-runner.md` | Agent | Test execution & reporting | exists |
-| `.claude/commands/pr-review.md` | Command | PR vs Jira AC review | see `pr-review` skill |
+| `.claude/commands/pr-review.md` | Command | PR vs Jira AC review | optional — not shipped by `parrot sdd install` |
 
 ---
 

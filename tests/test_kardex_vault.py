@@ -92,7 +92,9 @@ def vault_env(monkeypatch):
     state = _State()
 
     class KV2:
-        def read_secret_version(self, path, mount_point=None):
+        def read_secret_version(
+            self, path, mount_point=None, raise_on_deleted_version=None
+        ):
             with state.lock:
                 state.reads[path] = state.reads.get(path, 0) + 1
                 if path not in state.store:
