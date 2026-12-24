@@ -9,7 +9,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/jesuslara/proyectos/navconfig/.venv/bin/wikitoolkit claude-hook",
+            "command": "wikitoolkit claude-hook",
             "timeout": 10
           }
         ]
@@ -54,7 +54,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "/home/jesuslara/proyectos/navconfig/.venv/bin/wikitoolkit glossary-hook --host claude",
+            "command": "wikitoolkit glossary-hook --host claude",
             "timeout": 5
           }
         ]
