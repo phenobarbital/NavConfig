@@ -255,3 +255,6 @@ ignore_missing_imports = true
 # NavConfig specific configuration (your own tool config)
 [tool.navconfig]
 keywords = ["aiohttp", "settings", "configuration", "conf", "configuration-management"]
+
+[tool.parrot.sdd]
+sandbox = "required"
