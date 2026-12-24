@@ -1,6 +1,8 @@
 """Unit tests for the cache-through VaultReader."""
 import copy
+import logging
 import threading
+import warnings
 
 import hvac
 import pytest
@@ -13,7 +15,9 @@ class _KV2:
     def __init__(self, owner):
         self.o = owner
 
-    def read_secret_version(self, path, mount_point=None):
+    def read_secret_version(
+        self, path, mount_point=None, raise_on_deleted_version=None
+    ):
         with self.o.lock:
             self.o.reads[path] = self.o.reads.get(path, 0) + 1
             if self.o.fail_next:
@@ -199,3 +203,33 @@ def test_reader_delete_honours_secret_path(fake_hvac):
     r = VaultReader()
     assert r.delete("K", secret_path="other") is True
     assert fake_hvac.store["other"] == {"J": "w"}
+
+
+def test_reader_real_hvac_emits_no_deprecation(fake_hvac, monkeypatch):
+    """The real hvac KV v2 read must work with warnings turned into errors."""
+    from hvac.api.secrets_engines.kv_v2 import KvV2
+
+    class Adapter:
+        def get(self, url, params=None):
+            return {"data": {"data": {"A": "1"}}}
+
+    reader = VaultReader()
+    monkeypatch.setattr(reader.client.secrets.kv, "v2", KvV2(Adapter()))
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        assert reader.get("A") == "1"
+
+
+@pytest.mark.parametrize("method", ["get", "exists"])
+def test_reader_errors_logged_as_warning(fake_hvac, monkeypatch, method):
+    """A failed read is visible at WARNING level, not hidden in DEBUG."""
+    calls = []
+    monkeypatch.setattr(
+        logging.getLogger("navconfig.readers.vault"),
+        "warning",
+        lambda msg, *args: calls.append(msg % args),
+    )
+    reader = VaultReader()
+    fake_hvac.fail_next = True
+    assert not getattr(reader, method)("A")
+    assert calls == [f"Vault {method} error for A: transient"]

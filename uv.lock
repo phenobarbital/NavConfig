@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.10.1"
 resolution-markers = [
     "python_full_version >= '3.15'",
@@ -904,10 +904,10 @@ requires-dist = [
     { name = "cryptography", specifier = ">=46.0.7" },
     { name = "cython", specifier = ">=3.1.4" },
     { name = "cython", marker = "extra == 'build'", specifier = ">=3.1.4" },
-    { name = "hvac", specifier = ">=2.3.0" },
-    { name = "hvac", marker = "extra == 'all'", specifier = ">=2.3.0" },
-    { name = "hvac", marker = "extra == 'default'", specifier = ">=2.3.0" },
-    { name = "hvac", marker = "extra == 'hvac'", specifier = ">=2.3.0" },
+    { name = "hvac", specifier = ">=2.4.0" },
+    { name = "hvac", marker = "extra == 'all'", specifier = ">=2.4.0" },
+    { name = "hvac", marker = "extra == 'default'", specifier = ">=2.4.0" },
+    { name = "hvac", marker = "extra == 'hvac'", specifier = ">=2.4.0" },
     { name = "iso8601", specifier = ">=2.1.0" },
     { name = "jsonpickle", specifier = ">=1.2,<=3.0.2" },
     { name = "mypy", marker = "extra == 'dev'", specifier = ">=1.0.0" },
