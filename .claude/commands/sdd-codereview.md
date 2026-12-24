@@ -58,6 +58,7 @@ Evaluate the implementation across these dimensions:
 - **DRY**: Is there duplicated logic that should be extracted?
 - **SOLID**: Does the code respect single responsibility, open/closed, etc.?
 - **Abstraction level**: Are abstractions appropriate, or over/under-engineered?
+- **Reuse (independent)**: Inspect the diff before reading the implementer's verdict. For each new helper, wrapper, dependency, config or single-use abstraction, cite both the existing candidate (helper, inheritance, stdlib, declared dependency) and the changed location with file:line, compare behavior (errors, async/lifecycle, authorization) and give the smaller remedy. A finding without both locations and a comparison is unverifiable; a partial match with different safety semantics is not a finding; never reject solely by LOC. Then compare with the implementer's assessment, request missing proof, accept justified differences and check spec §2 safety, shortcut debt and tests.
 
 #### Performance
 - Any N+1 query patterns or unnecessary loops?
@@ -106,7 +107,16 @@ if command -v codex &>/dev/null; then REVIEWER="codex"
 fi
 ```
 
-codex commands:
+**Sandboxed SDD workers:** when `PARROT_SDD_CODEX_REVIEW` is set, follow the
+`second-opinion` skill's protected-review instructions instead of the direct commands
+below. Write the neutral brief inside the launched feature worktree, read the variable,
+and invoke its literal absolute path with `--brief <absolute-file>` and exactly one of
+`--base <ref>`, `--commit <ref>` or `--uncommitted`. Use the Bash background flag without
+shell wrappers, expansion, chaining or redirection. Check `result.json` for
+`review_status=completed`, exit status and reviewed HEAD. A failed/blocked review is
+not an external cross-check. Do not retry it with weaker sandbox settings.
+
+Direct codex commands for host sessions:
 ```bash
 # If reviewing current uncommitted work
 codex exec review --uncommitted

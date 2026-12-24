@@ -22,6 +22,8 @@
 > Precisely what this task must implement. Nothing more.
 > Use imperative language: "Implement X", "Add Y", "Refactor Z".
 
+**Ladder**: <rung> · reuses <evidence> · est. <n> LOC   <!-- the module's row in the spec's §3 Necessity Ladder; omit when the spec has no table -->
+
 - Implement ...
 - Add ...
 - Write tests for ...
@@ -37,6 +39,12 @@
 | `parrot/path/to/new_file.py` | CREATE | Main implementation |
 | `tests/unit/test_new_file.py` | CREATE | Unit tests |
 | `parrot/path/to/existing.py` | MODIFY | Add import / register component |
+
+> **Numbered migrations**: a `CREATE` path may carry one literal `<NNN>` in its **file name**
+> (e.g. `migrations/<NNN>_add_users.sql`), matching ASCII digits (`[0-9]+`). The rest of the path stays exact: no globs
+> (`*`, `?`, `[]`, `{}`), no `<NNN>` in a directory, no second `<NNN>`, never on `MODIFY`. Each placeholder covers at
+> most one changed file, exact declarations win, and protected paths (`sdd/tasks/`, `sdd/ledger/`, `.claude/` agent
+> config) stay refused. Serialize tasks that declare `<NNN>` in the same directory (`depends_on` or `parallel: false`).
 
 ---
 
@@ -84,7 +92,8 @@ class ExistingClass(BaseClass):
 > `contract_symbols` MUST list every exact `sym:<repo-relative-path>#<qualname>`
 > identifier the Codebase Contract above verified as an existing reference —
 > use `[]` (not `null`) when there are none; `null` means legacy/unknown
-> coverage and is only for tasks predating this section.
+> coverage and is only for tasks predating this section. Include **every** existing symbol the task edits, at the narrowest
+> qualname: the method, not its class. Only symbols in a `MODIFY` file count towards the blast radius.
 
 ```json
 {

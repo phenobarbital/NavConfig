@@ -9,7 +9,7 @@
         "hooks": [
           {
             "type": "command",
-            "command": "wikitoolkit claude-hook",
+            "command": "/home/jesuslara/proyectos/navconfig/.venv/bin/wikitoolkit claude-hook",
             "timeout": 10
           }
         ]
@@ -21,6 +21,41 @@
             "type": "command",
             "command": "parrot sdd hooks dangerous-actions --hook",
             "timeout": 10
+          }
+        ]
+      }
+    ],
+    "PostToolUse": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "parrot sdd experience hook --host claude --event post",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "PostToolUseFailure": [
+      {
+        "matcher": "Bash",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "parrot sdd experience hook --host claude --event post-failure",
+            "timeout": 5
+          }
+        ]
+      }
+    ],
+    "UserPromptSubmit": [
+      {
+        "hooks": [
+          {
+            "type": "command",
+            "command": "/home/jesuslara/proyectos/navconfig/.venv/bin/wikitoolkit glossary-hook --host claude",
+            "timeout": 5
           }
         ]
       }

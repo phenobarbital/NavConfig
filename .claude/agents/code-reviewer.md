@@ -87,6 +87,9 @@ Any changed covered revision invalidates the checkpoint and previous approval.
 | `// TODO` or `# FIXME` in PR | Incomplete work, tech debt shipped to production |
 | SQL string interpolation | SQL injection vulnerability |
 | Unsanitized user input in templates | XSS vulnerability |
+| Public symbol, file or dependency the spec's Necessity Ladder does not declare | Scope grew during implementation — it goes back to the spec |
+| New non-test lines around twice the task's `**Ladder**` estimate | More code than the spec justified — ask for the explanation (a finding, not a failure) |
+| `# shortcut:` comment without a Known Shortcuts row in the spec, or the reverse | Untracked debt |
 
 ## Review Checklist (Generic — augment with project-specific items from the project instructions file)
 
@@ -109,6 +112,9 @@ Any changed covered revision invalidates the checkpoint and previous approval.
 - [ ] Naming — follows project conventions (discovered from the project instructions file)
 - [ ] Error messages — informative, include context for debugging
 - [ ] Type hints — on all public functions and return types (if project uses them)
+- [ ] Reuse (independent): inspect the diff before reading the implementer's verdict. For each new helper, wrapper, dependency, config or single-use abstraction, name BOTH the candidate (existing helper, inherited behavior, stdlib or declared dependency) and the changed location, with file:line for each. Compare behavior (inputs, errors, async/lifecycle, authorization) and state the smaller remedy. A duplicate inside an approved method is a finding even when the file list is faithful.
+- [ ] Reuse evidence: a finding without both locations and a behavioral comparison is unverifiable and is not reported. A partial match with different safety semantics (authorization, trust-boundary validation, data-loss safeguards) is NOT a reuse finding. Never reject solely by LOC.
+- [ ] After your own inspection, compare with the implementer's reuse assessment: request missing proof, accept justified differences, keep the severity channels and check spec §2 safety, shortcut debt and tests.
 
 ### Testing (🟡 Important)
 - [ ] Tests cover the changed code paths
@@ -166,6 +172,17 @@ fi
 ```
 
 ### codex commands
+
+**Sandboxed SDD workers:** when `PARROT_SDD_CODEX_REVIEW` is set, use the protected
+wrapper described in the `second-opinion` skill instead of the direct commands below.
+Write a neutral brief inside the launched feature worktree. Read the variable, then
+invoke its literal absolute path with `--brief <absolute-file>` and exactly one of
+`--base <ref>`, `--commit <ref>` or `--uncommitted`. Use the Bash background flag;
+no shell wrappers, variable expansion, chaining or redirection. Check `result.json`
+for `review_status=completed`, exit status and reviewed HEAD. Explicitly report a
+failed/blocked review; do not retry by weakening the sandbox.
+
+The following direct commands are for host sessions:
 
 ```bash
 # Review uncommitted work

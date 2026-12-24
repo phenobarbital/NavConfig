@@ -126,9 +126,20 @@ gets its own lane instead of conditionals threaded through the feature lane.
    frontmatter. Set `BASE_BRANCH` accordingly and `BRANCH` to the worktree's branch.
 3. Verify every task in the per-brief index is `done`, then run the brief's
    `## Validation Commands` from the worktree root. Any failure aborts.
+   Apply the host reconciliation and environment-error rules in Step 4.7 before verifying a required check. When `test_command` is set, run it once from the worktree root too. An outstanding or failed required check stops the brief as in Step 6.
 4. Skip `parrot sdd task close`, the ledger snapshot (Step 9.1) and E2E (as `TYPE == hotfix`
    does). Briefs close in place — there is no `active/` → `completed/` move.
 5. Continue at Step 8 / 9.2 using `$BRANCH` for every push and PR head.
+6. **Fix-group issues (FEAT-965).** Read `ledger_issues` (fallback `[ledger_issue]`) and `claim_actor` (fallback
+   `agent:sdd-brief`) from the brief frontmatter. Before any push, evaluate the two keys:
+   ```bash
+   parrot sdd closeout resolve-issues --worktree "$WORKTREE_PATH" --index sdd/briefs/<slug>.index.json \
+       --base "origin/$BASE_BRANCH" --actor "<claim_actor>" --dry-run
+   ```
+   Keep the `would-close` ids for the brief ledger close in Step 9.2: after the merge the diff against the base is
+   empty, so the close uses this result and never evaluates the keys a second time. For every `skipped` id run
+   `wikitoolkit ledger unclaim <id> --reason "<detail>" --actor <claim_actor>` and report it; never fail `/sdd-done`.
+   A brief without `ledger_issue` skips this step.
 
 ### 3. Locate the Worktree
 Find the feature's worktree:
@@ -161,43 +172,26 @@ test -f <worktree-path>/<filepath>
 
 ### 4.5. Full Lint Pass (once per feature)
 
-Per-task lint is engine-owned and only auto-fixes (`sdd-coder` engine, merge
-boundary). This step is the ONE place the repo's full ruff rule set is enforced
-for the feature — never per task. With `--dry-run`, run only the final
-`ruff check` and report; do not fix or commit. It runs only in a repository that
-configures ruff (`ruff.toml`, `.ruff.toml` or `[tool.ruff]` in `pyproject.toml`);
-anywhere else it is skipped and the report says "lint: ruff not configured".
+Per-task lint is engine-owned. This step is the ONE place the feature's lint is applied,
+through the shared diff-scoped command; it never runs `ruff --fix`/`black` directly and
+never stages or commits formatter output itself. Use the feature index's own `base_branch`:
 
 ```bash
 WT="<worktree-path>"
-git -C "$WT" fetch origin <base_branch>
-mapfile -t PY < <(git -C "$WT" diff --name-only --diff-filter=ACMR "origin/<base_branch>...HEAD" -- '*.py')
-RUFF_CONFIGURED=0
-{ [ -f "$WT/ruff.toml" ] || [ -f "$WT/.ruff.toml" ] || grep -q '^\[tool\.ruff' "$WT/pyproject.toml" 2>/dev/null; } && RUFF_CONFIGURED=1
-if [ "$RUFF_CONFIGURED" -eq 1 ] && ! command -v ruff >/dev/null 2>&1; then
-  echo "lint: the repository configures ruff but ruff is not installed — skipped (report it under Lint residual)"
-  RUFF_CONFIGURED=0
-fi
-if [ "$RUFF_CONFIGURED" -eq 1 ] && [ ${#PY[@]} -gt 0 ]; then
-  (cd "$WT" && ruff check --fix --exit-zero --quiet "${PY[@]}")
-  if grep -q '^\[tool\.black\]' "$WT/pyproject.toml" 2>/dev/null && command -v black >/dev/null 2>&1; then (cd "$WT" && black -q "${PY[@]}"); fi
-  git -C "$WT" add -- "${PY[@]}"
-  git -C "$WT" diff --cached --quiet || git -C "$WT" commit -m "style(<slug>): FEAT-<ID> — full lint pass"
-  (cd "$WT" && ruff check --output-format concise "${PY[@]}")
-fi
+# Normal run: apply only verified edits to lines this feature changed, committed by the command.
+parrot sdd lint apply --worktree "$WT" --base "origin/<base_branch>"
+# --dry-run: report only; check never writes source, index or commits.
+parrot sdd lint check --worktree "$WT" --base "origin/<base_branch>"
 ```
 
-Then fix what `ruff check` still reports, in those files only (pre-existing
-violations in a touched file included — that is deliberate code improvement):
-- Keep each fix behavior-neutral; when one is not (e.g. narrowing a blind
-  `except Exception`), run `TASK_FILES=$(jq -r '.tasks[].file' "sdd/tasks/index/<feature-slug>.json");
-  parrot sdd tests select --tier feature --base origin/<base_branch> --worktree "$WT" \
-  --index "sdd/tasks/index/<feature-slug>.json"
-  $(printf -- '--task-file %s ' $TASK_FILES) --run` before committing (when `test_command` is set, run it from the repo root instead — see Step 4.7).
-- Commit as `style(<slug>): FEAT-<ID> — lint fixes`.
-- A finding you cannot fix safely goes under **Lint residual** in the report.
-  Residual syntax errors / undefined names (`E9`, `F63`, `F7`, `F82`) are merge
-  blockers: they turn Step 6 into the "issues" branch. Other residue does not.
+Read the JSON report on EVERY exit, including exit 1: `skipped`, `errors`, `residual` and
+`tool_error`. Exit 2, or a failure-class skip (`scope_unavailable`, `invalid_config`,
+`dirty_worktree`, `stale_snapshot`, `tool_unavailable`, `tool_failed`, `interrupted_pass`,
+`deadline_exceeded`) even with exit 1, is NOT a performed lint pass: report it under Lint residual
+and do not claim success. Findings on lines this feature did not change are residual debt, never
+something to clean up deliberately. Correctness errors (`E9`, `F63`, `F7`, `F82`) are merge blockers:
+they turn Step 6 into the "issues" branch. Refresh checkpoint/review evidence after any commit the
+command made, and keep the tool-failure handling that already exists.
 
 #### Hook-context helper (FEAT-764)
 
@@ -211,26 +205,7 @@ write_hook_context() {
   FEAT_ID="$FEAT_ID" BRANCH="$BRANCH" BASE_BRANCH="$BASE_BRANCH" WORKTREE_PATH="$WORKTREE_PATH" \
   SPEC_PATH="${SPEC_PATH:-sdd/specs/<feature-slug>.spec.md}" TEST_REPORT_MD="${TEST_REPORT_MD:-}" \
   GATE_JSON="${GATE_JSON:-}" PR_URL="${PR_URL:-}" MERGE_SHA="${MERGE_SHA:-}" \
-  HOOK_ABORT_REASON="$1" DRY_RUN="${DRY_RUN:-}" python3 - "$HOOKS_DIR/context.json" <<'PY'
-import json, os, pathlib, sys
-env = os.environ
-def _text(path):
-    p = pathlib.Path(path) if path else None
-    return p.read_text(encoding="utf-8") if p and p.is_file() else None
-def _gate(raw):
-    try:
-        return json.loads(raw) if raw else None
-    except ValueError:
-        return None
-ctx = {
-    "feat_id": env["FEAT_ID"], "spec_path": env["SPEC_PATH"], "branch": env["BRANCH"],
-    "base_branch": env["BASE_BRANCH"], "worktree": env["WORKTREE_PATH"],
-    "pr_url": env["PR_URL"] or None, "merge_sha": env["MERGE_SHA"] or None,
-    "test_report_md": _text(env["TEST_REPORT_MD"]), "e2e_gate": _gate(env["GATE_JSON"]),
-    "abort_reason": env["HOOK_ABORT_REASON"] or None, "dry_run": env["DRY_RUN"] == "1",
-}
-pathlib.Path(sys.argv[1]).write_text(json.dumps(ctx), encoding="utf-8")
-PY
+  HOOK_ABORT_REASON="$1" DRY_RUN="${DRY_RUN:-}" parrot sdd closeout context "$HOOKS_DIR/context.json"
 }
 ```
 
@@ -305,10 +280,12 @@ No exit code of `techwiki check` aborts closeout.
 
 ### 4.7. Test Report (FEAT-695)
 
-When `test_command` in `sdd/config.json` is set (non-blank), skip `select_tests` and `test_report` and run that command once from the repository root instead: record the command, its exit code and the tail of its output, and treat a non-zero exit as a merge blocker. When it is null, the FEAT-699 steps below run unchanged. If the run executed zero tests (no `pytest` invocation, or 0 collected), report "⚠️ not run — no tests selected", never ✅ — even when `test_report render` prints its ✅ gate line.
+Run the host checks against the feature worktree, including its import paths. Read sandbox-deferred IDs and prerequisites from the Completion Notes (the `host_deferred` row `finalize` renders, or the hand-written note). Verify commands and selectors against project-owned test configuration before running them. Reconcile the normal host run with the deferred list using per-test results: a skip, deselection, cached worker result or zero collection does not establish host execution. Run the outstanding IDs or bounded suite on the host. Run every deferred ID explicitly unless per-test output (`-rA` or a junit report) shows it ran and passed. Record each command, affected tests, exit status when run and outcome. Report a confirmed missing prerequisite as an environment error with a rerun command. An assertion or unexplained import/collection error remains a failure, including when another test lacked configuration. A required check that never ran stays pending and blocks verification. Preserve the nonzero configured-command merge blocker and omit credential values from evidence.
+
+When `test_command` in `sdd/config.json` is set (non-blank), skip `select_tests` and `test_report` and run that command once from the feature worktree root instead: record the command, its exit code and the tail of its output, and treat a non-zero exit as a merge blocker. When it is null, the FEAT-699 steps below run unchanged. If the run executed zero tests (no `pytest` invocation, or 0 collected), report "⚠️ not run — no tests selected", never ✅ — even when `test_report render` prints its ✅ gate line.
 
 Aggregate the per-task test results recorded during implementation into a `## Tests` section for the PR body.
-This step never blocks closeout and never changes an exit code (a missing or corrupt record is reported, not fatal).
+Rendering the report never blocks closeout and never changes an exit code (a missing or corrupt record is reported, not fatal). An outstanding or failed required check does block (Step 6).
 
 ```bash
 IDX="sdd/tasks/index/<feature-slug>.json"
@@ -346,7 +323,7 @@ parrot sdd tests report render --index "$IDX" --worktree "$WT" --out "$TEST_REPO
 
 ### 4.8. Closeout Hooks — pre_pr (FEAT-764)
 
-Repository-defined hooks from `.parrot/sdd_hooks.toml` (absent file ⇒ no-op). The dispatcher is
+Repository-defined hooks from `.parrot/sdd_hooks.toml` (absent file ⇒ only the built-in `secret-leaks` check). The dispatcher is
 code; **its exit code is the contract** — do not re-derive it here. A blocking `pre_pr` failure is
 never bypassed by `--force`. `pre_pr` runs under `--dry-run` too. The dispatcher prints one JSON
 object on stdout (`event`, `results[]`, `pending_agents[]`, `blocking_failed`, `evidence_md`).
@@ -395,8 +372,8 @@ The `EVIDENCE_MD` value is appended to the PR body in §9.2 as `## Evidence` whe
 ### 5. Build Verification Report
 Classify each task:
 
-- **✅ VERIFIED** — commit found AND files exist.
-- **⚠️ PARTIAL** — commit found but some files missing.
+- **✅ VERIFIED** — commit found AND files exist AND no required check is outstanding or failed.
+- **⚠️ PARTIAL** — commit found but some files missing, or a required check is outstanding or failed.
 - **❌ NO EVIDENCE** — no matching commits, files don't exist.
 
 Present the report:
@@ -437,6 +414,8 @@ If any tasks are ⚠️ PARTIAL or ❌ NO EVIDENCE:
   2. Close all with --force (mark partial as "done-with-issues")
   3. Abort — fix issues first
 ```
+
+**Outstanding or failed required checks.** A task closed `partial` for a deferred check stays so until the host run of that check passes; then stamp it `verified`. While one is outstanding or failed, stop before closing anything. `--force` overrides the stop but stamps those tasks `forced`, never `verified`, lists the checks in the PR body and is refused together with `--merge`.
 
 If `--dry-run`, show the report and STOP.
 If `--force`, close all tasks regardless.
@@ -498,9 +477,25 @@ jq --arg now "$NOW" '
   if all(.tasks[]; .status == "done") then .completed_at = $now else . end
 ' "$WORKTREE_PATH/$INDEX" > tmp && mv tmp "$WORKTREE_PATH/$INDEX"
 
+# Sync is advisory. Export runs in the feature worktree and returns one newly-created shared definition path.
+# Stage only that returned path; never stage the whole lessons directory.
+(cd "$WORKTREE_PATH" && parrot sdd experience sync) || echo "warning: experience sync skipped"
+EXPERIENCE_EXPORT="$(cd "$WORKTREE_PATH" && parrot sdd experience export)"
+if [[ -n "$EXPERIENCE_EXPORT" ]]; then
+  case "$EXPERIENCE_EXPORT" in
+    "$WORKTREE_PATH"/sdd/experience/lessons/*.jsonl)
+      git -C "$WORKTREE_PATH" add -- "$EXPERIENCE_EXPORT"
+      ;;
+    *)
+      echo "refusing unexpected experience export path: $EXPERIENCE_EXPORT" >&2
+      exit 2
+      ;;
+  esac
+fi
+
 # Commit on the feature branch (inside the worktree) — never on base_branch.
 git -C "$WORKTREE_PATH" add "$INDEX" sdd/tasks/completed/
-git -C "$WORKTREE_PATH" diff --cached --name-only   # sanity-check: only the index + this feature's task files
+git -C "$WORKTREE_PATH" diff --cached --name-only   # sanity-check: index, this feature's task files, and returned experience export only
 git -C "$WORKTREE_PATH" commit -m "sdd: close tasks for FEAT-<ID> — <slug>"
 ```
 
@@ -571,6 +566,8 @@ git -C <worktree-path> push origin "$BRANCH"
 Before integrating the feature branch, check for critical unacknowledged issues
 (blockers) that were discovered by this feature. Issues from other features do
 not block this feature's merge.
+
+An outstanding or failed required check (Step 6) is also a merge blocker: `--merge` is refused, with or without `--force`.
 
 ```bash
 if [[ "$MERGE_FLAG" == "--merge" ]]; then
@@ -684,13 +681,20 @@ If `gh` is missing, unauthenticated, or fails, fail closed: keep the worktree an
       --title "feat(<feature-slug>): FEAT-<ID> — <title>" "${BODY[@]}"
 ```
 
-**Brief ledger close (FEAT-698):** a brief with `ledger_issue` set closes its ledger issue
-only once the fix is confirmed merged. PR-only finish: print the exact command next to the
-PR URL and do not close it yet:
+**Brief ledger close (FEAT-698, FEAT-965):** a brief with `ledger_issue` set closes its ledger issue — every
+`would-close` id of Step 2b.6 for a fix-group brief — only once the fix is confirmed merged, with the brief's
+`claim_actor` (fallback `agent:sdd-brief`). PR-only finish: print one command per id next to the PR URL and
+close nothing yet:
 ```bash
-wikitoolkit ledger close <ledger_issue> --reason "fixed by <PR url>" --resolved-by commit:<merge-sha> --actor agent:sdd-brief
+wikitoolkit ledger close <ledger_issue> --reason "fixed by <PR url>" --resolved-by commit:<merge-sha> --actor <claim_actor>
 ```
-After a confirmed `--merge` on a dev-based brief, run that command.
+(`<ledger_issue>` stands for each id.) After a confirmed `--merge` on a dev-based brief, run those commands.
+
+When `sdd/config.json` has a `jira` block, follow each close with the command below, so the issue's Jira Task is
+finished too (FEAT-986); a PR-only finish prints it next to the close command. A Jira failure never fails the finish.
+```bash
+wikitoolkit ledger jira push --close-only --issue <ledger_issue>
+```
 
 **Feature flow with `--merge` — direct merge (old behavior):**
 

@@ -168,4 +168,9 @@ env/**/.env
 /logs/
 # parrot runtime output (OUTPUT_DIR at the project root: generated charts, files)
 /outputs/
+# SDD staging (promoted into sdd/state/<FEAT-ID>/ or pruned)
+sdd/state/.brief/
+sdd/state/.intake/
+sdd/state/.design_research/
+sdd/state/.contributions/
 # <<< parrot sdd (managed) <<<

@@ -22,6 +22,9 @@ These intake flags are ignored (with a notice) on the carry-forward path.
 - Do NOT write implementation bodies in the spec — but every §3 module MUST
   carry an **Interface Skeleton** (signatures, docstrings, `verified:` anchors;
   see §4 item 6). Bodies belong to task Implementation Blueprints (`/sdd-task`).
+- **Least new code**: every §3 module must pass the Necessity Ladder (§4c) —
+  it is new code only when a recorded search shows nothing existing covers
+  it. The ladder never cuts what §4c lists under "Never cut".
 - **Feature IDs are unique by construction**: new `FEAT-<NNN>` numbers are
   reserved via `parrot.sdd.scripts.reserve_ids` (FEAT-387) — a git-native
   compare-and-swap ledger, not a manual "check existing specs" scan — so
@@ -87,6 +90,7 @@ optional — every non-empty brainstorm section below has a target in the spec:
 | Feature Description → Internal Behavior | §2 Component Diagram + Integration Points |
 | Feature Description → Edge Cases & Error Handling | §7 Known Risks / Gotchas |
 | Capabilities (New + Modified) | §3 Module Breakdown (one module per capability as a starting point) |
+| Deferred Capabilities | §1 Non-Goals (`Deferred:` lines, verbatim) |
 | Impact & Integration table | §2 Integration Points |
 | Code Context (entire section) | §6 Codebase Contract (re-verify every reference — code may have shifted) |
 | Libraries / Tools table | §7 External Dependencies |
@@ -390,11 +394,29 @@ not cover. Typical legitimate gaps:
 Ask in a single batch so the user answers once and you proceed. If there is
 nothing to ask, skip this step silently.
 
+### 3c. Consult experts (optional, advisory — FEAT-890)
+
+Run `parrot sdd experts consult --doc <source-doc> [--feature <FEAT-ID>]`, where `<source-doc>` is the brainstorm or proposal the spec derives from (the spec itself does not exist yet).
+This is optional and non-blocking — it gathers advisory contributions from domain experts
+before drafting the spec. The command writes findings to `sdd/state/.contributions/<doc-slug>/`.
+
+- **List findings**: read each `<expert>.json` in the contributions directory.
+- **Record each decision** with `parrot sdd experts triage <contribution> <finding-id> confirm|reject|escalate --reason "..."`;
+  a confirmed finding can later become an unreviewed decision with `parrot sdd experts promote <contribution> <finding-id>`.
+- **Triage each finding** as CONFIRM, REJECT, or ESCALATE:
+  - CONFIRM: fold the finding into the spec with a reference to the contribution file.
+  - REJECT: note the rejection reason in a brief comment; do not include in spec.
+  - ESCALATE: move the finding to §8 Open Questions — it requires human clarification.
+- **Promote contributions** (if FEAT-ID is known): after triage, promote
+  `sdd/state/.contributions/<doc-slug>/` to `sdd/state/<FEAT-ID>/contributions/`
+  like design research.
+
 ### 4. Research the Codebase & Build Codebase Contract
 Before writing the spec:
 - Read existing specs in `sdd/specs/` directory.
 - Identify related existing components (AbstractClient, AgentCrew, BaseLoader, etc.).
-- Note what can be reused vs. what must be created.
+- Note what can be reused vs. what must be created — §4c turns this note
+  into the spec's Necessity Ladder table.
 
 **CRITICAL — Codebase Contract Construction:**
 This step prevents AI hallucinations during implementation. You MUST:
@@ -450,6 +472,67 @@ Read every listed decision (rationale, consequences, supersession, freshness) an
 them. A spec that changes a governing decision must say so in `## Decisions` with `supersedes:` or
 `contradicts:` — never silently. When the command prints `decision audit not configured in this
 repository`, skip this step.
+
+### 4c. Necessity Ladder (least-new-code gate)
+
+Run after §4/§4b and before §5, over every candidate module: the brainstorm's
+Capabilities, the intake synthesis scope, and every `CONFIRM` from §3b/§3c.
+The amount of code a feature produces is fixed by its spec — `/sdd-task` and the
+coders can only build what the Interface Skeletons name — so the cut happens here.
+
+For each candidate, walk the rungs in order and **stop at the first one that
+fully covers it**. Record the result as one row of the spec's
+`#### Necessity Ladder` table (§3 of the template).
+
+| Rung | Question | If it holds | Evidence the row must carry |
+|---|---|---|---|
+| R1 | Does a §1 Goal or §5 criterion need it? | No → do not build it | A `Deferred:` line in §1 Non-Goals (no table row) |
+| R2 | Is it already in this repository (helper, base class, service, toolkit, pattern)? | Reuse it the way the neighbouring code does | `verified: path:NN`, also present in §6 |
+| R3 | Does the standard library do it? | Use it | The symbol (`asyncio.TaskGroup`) |
+| R4 | Is it a feature of the platform already in the stack (framework, database, runtime, browser)? | Use it — unless the repo has its own component for it, then R2 wins | The symbol + one `path:NN` where the stack already uses it |
+| R5 | Does a dependency already declared in the repo's manifests do it? | Use it | The manifest line (`pyproject.toml:NN`) + the symbol |
+| R6 | Can it be a single change at an existing site (one line, one argument, one config key)? | Do that | Its MODIFY row in §6 Edit Sites |
+| R7 | None of the above | Write the minimum that satisfies the criteria | The search that came back empty: at least one §6 "Does NOT Exist" entry + the query used |
+
+**Rules**
+
+1. **Search before you claim.** R2–R5 are claimed only with evidence read in
+   this run; R7 only after the R2–R5 searches are recorded. Use whatever the
+   repo offers (`grep`, ast-grep, the wiki), and check the in-house and
+   preferred packages your repository's conventions name (`sdd/CONVENTIONS.md`
+   § Reuse first) before any other dependency. A reuse you cannot verify does
+   not hold the rung — move down.
+2. **What R1 may cut without asking**: options, parameters, config keys,
+   abstraction layers, base classes with a single implementation,
+   compatibility shims and "for later" hooks that no Goal or criterion
+   requires. **What it may not**: a capability the accepted
+   brainstorm/proposal/intake requires, or a `[x]` resolved answer. Those are
+   kept; if you believe one is unnecessary, add a `[ ]` question to §8
+   (§2b rule 4) — never drop it silently, never ask in an unattended run.
+3. **Partial coverage.** When existing code covers part of a module, the row's
+   rung is that of the *remaining* new code, "Reuses" lists what is reused, and
+   the size estimate counts only the remainder.
+4. **The skeleton follows the ladder.** An R2–R6 row has no CREATE row in §6
+   Edit Sites and adds no public symbol beyond its call site. An R7 skeleton
+   holds only symbols a Goal or criterion needs. Existing layers, interfaces
+   and conventions stay as they are — the spec does not refactor neighbours.
+5. **Dependencies.** A package not yet in the manifests is allowed only when
+   the row shows R2–R5 failed and the code it replaces is substantial. Never
+   add one to save a few lines.
+6. **Never cut**, at any rung: validation at trust boundaries (request
+   handlers, tool arguments, parsed LLM output, external payloads); error
+   handling that prevents data loss; security (auth, secrets, sandboxing);
+   accessibility in UI; anything a governing decision (§4b) requires; hard
+   constraints from the exploration doc; the Validation Contract; anything the
+   user explicitly asked for.
+7. **Tests follow the new code.** Every R7 row with logic (a branch, a loop, a
+   parser, money, security) gets at least one §4 Unit Tests row. Reused code is
+   tested where it lives; do not add tests for it.
+8. **Shortcuts are written down.** A deliberately limited solution gets a row
+   in §7 Known Shortcuts, and its Interface Skeleton docstring says the
+   implementation carries `# shortcut: <limit>, <when to upgrade>`.
+9. **Size.** Each row carries a rough estimate of new non-test lines. It is a
+   reference for review, not a quota.
 
 ### 5. Scaffold the Spec
 1. Read the template at `sdd/templates/spec.md`. The template already contains
@@ -592,6 +675,47 @@ optional `api_modules`) and `## 10. Documentation` listing the wiki pages this f
 For `type: hotfix` and `/sdd-brief`, set `policy: none` (or omit the key). The chapter is informational
 and never blocks closeout.
 
+### 5a. Lean Review (checks the Necessity Ladder — never asks)
+
+Write the table's `Totals` line first (the command verifies it and fails while it is missing or
+wrong), then run the mechanical checks:
+```bash
+parrot sdd spec ladder sdd/specs/<feature-name>.spec.md
+```
+
+Exit codes: `0` pass or skipped · `1` findings · `2` invalid table. The command checks `Totals`
+and L1, L4, L5 and L9 (L9 findings are warnings: fix or justify them). For L2 and L3 it checks
+only that the evidence is there (cited path and line exist, R2 paths appear in §6, R7 rows carry
+"Does NOT Exist" and `query:`). Fix every `ERROR` in the spec and re-run. **Refuse
+`**Status**: approved` on a non-zero exit.** Copy the `Ladder:` line it prints into the §7
+output. By hand, using the table below: L6, L7, L8, L10, that each L2 line shows the cited
+symbol, and that each L3 query really comes back empty.
+
+Run over the scaffolded spec before §5b. Every check is mechanical. A failing
+check is fixed in the spec and the review re-run; anything that needs a human
+becomes a `[ ]` item in §8. **Do not set `**Status**: approved` while a check
+fails.**
+
+| # | Check | How | On failure |
+|---|---|---|---|
+| L1 | Coverage | Every `### Module N` has exactly one ladder row, and every row names a module | Add the row, or move the module to Non-Goals as `Deferred:` |
+| L2 | Reuse evidence | For each R2/R4/R5 `path:NN`: `sed -n 'NNp' <path>` shows the cited symbol; every R2 anchor also appears in §6 | Re-verify, or move the row down a rung |
+| L3 | New-code proof | Each R7 row names at least one §6 "Does NOT Exist" entry and the query that came back empty | Run the search; if it finds something, the row becomes R2–R5 |
+| L4 | Files | Every CREATE row in §6 Edit Sites belongs to an R7 module | Turn it into a MODIFY of an existing file, or correct the rung |
+| L5 | Dependencies | For each §7 External Dependencies package, `grep -n '<package>'` in the repo's manifests; a package that is absent needs an R7 row naming it and why R2–R5 failed | Remove the package, or record the justification |
+| L6 | Traceability | Every public symbol in the Interface Skeletons is reachable from a "Serves" entry (a Goal or criterion) | Remove the symbol |
+| L7 | Speculation | Run the L7 scan below this table — each hit is in Non-Goals or backed by a criterion; an abstract base or Protocol with one implementation exists only when §7 Patterns to Follow requires it | Remove it, or cite the criterion |
+| L8 | Never cut | Every module that touches a trust boundary, persistence or auth still states its validation, error handling and security in the skeleton docstrings | Restore what was cut |
+| L9 | Tests | Every R7 row with logic has a §4 Unit Tests row; no test row targets reused code | Add or remove the test row |
+| L10 | Fidelity | No capability the exploration doc requires is missing from both §3 and §8 (pairs with §5 item 4) | Restore it, or open the §8 question |
+
+```bash
+# L7 — speculation scan (kept outside the table: a `|` inside a table cell needs escaping)
+grep -niE 'future|later|extensib|pluggable|generic|just in case' sdd/specs/<feature-name>.spec.md
+```
+
+If a fix changes the table, update `Totals` and re-run the command; §7 prints that line.
+
 ### 5b. Consequence Gate
 
 Render, then check (read-only):
@@ -616,12 +740,27 @@ generated sections. **Refuse `**Status**: approved` on any non-zero exit** and r
 > Other files may be modified or unstaged in the working directory — do NOT
 > touch them. Follow the exact sequence below.
 
+On first publication of a new spec, keep the direct or intake work kind before flow normalization. Default to
+`feature` and select `enhancement` only when explicitly classified. Set `spec` to the actual spec path and
+`work_kind` to that retained kind. From the publishing checkout run `parrot sdd jira prepare "$spec" --work-kind "$work_kind"`, capturing stdout as a single optional path while leaving diagnostics visible. If a path is returned, include exactly that path with the existing authorized artifacts and verify the cached names. A configuration error reports the setting but does not prevent publication of the source. After a successful push, run `parrot sdd jira dispatch --ref "$published_branch"` in the same checkout using the branch just pushed, then fast-forward that checkout with `git pull --ff-only origin "$published_branch"` because dispatch may push a metadata commit. Report pending/conflict status with that retry command and continue the existing handoff. A failed push stops before dispatch. Edits to existing artifacts skip prepare and may drain already-published intents after a successful push.
+
 ```bash
 # 1. Unstage everything first to ensure a clean staging area
 git reset HEAD
 
-# 2. Stage ONLY the spec file (+ the design-research transcript when §3b ran) — NEVER "git add ." / "-A"
+# Prepare the optional Jira intent before staging (first publication only; prints nothing for historical sources)
+spec="sdd/specs/<feature-name>.spec.md"
+work_kind="feature"   # "enhancement" only when explicitly classified
+intent="$(parrot sdd jira prepare "$spec" --work-kind "$work_kind")" || {
+  echo "⚠️  Jira intent preparation failed; preserve source publication and inspect the reported setting."
+  intent=""
+}
+
+# 2. Stage ONLY the spec file, the returned Jira intent (when prepare printed a path) and the design-research transcript when §3b ran — NEVER "git add ." / "-A"
 git add sdd/specs/<feature-name>.spec.md
+if [ -n "$intent" ]; then
+  git add -- "$intent"
+fi
 if [ -d "$DR" ]; then
   STAGE_TMP="sdd/state/.design_research/.promote-<FEAT-ID>-${RUN_ID}"
   PROMOTED="sdd/state/<FEAT-ID>/design_research"
@@ -633,6 +772,20 @@ if [ -d "$DR" ]; then
       && rm -rf "$DR" \
       && git add "$PROMOTED/" \
       || { echo "⚠️  Promotion of $DR failed — left in place for inspection (run-id ${RUN_ID})." ; rm -rf "$STAGE_TMP"; }
+  fi
+fi
+
+# Contributions promotion (FEAT-890) — promote .contributions/ to sdd/state/<FEAT-ID>/contributions/
+CONTRIB_STAGING="sdd/state/.contributions"
+if [ -d "$CONTRIB_STAGING" ]; then
+  CONTRIB_PROMOTED="sdd/state/$FEAT_ID/contributions"
+  if [ -e "$CONTRIB_PROMOTED" ]; then
+    echo "⚠️  $CONTRIB_PROMOTED already exists — leaving $CONTRIB_STAGING in place for manual review (run-id ${RUN_ID}); not overwriting existing contributions."
+  else
+    mkdir -p "sdd/state/$FEAT_ID" && cp -a "$CONTRIB_STAGING"/. "$CONTRIB_PROMOTED"/ \
+      && rm -rf "$CONTRIB_STAGING" \
+      && git add "$CONTRIB_PROMOTED/" \
+      || { echo "⚠️  Promotion of $CONTRIB_STAGING failed — left in place for inspection (run-id ${RUN_ID})." ; }
   fi
 fi
 
@@ -654,7 +807,7 @@ fi
 
 # 3. Verify ONLY those paths are staged
 git diff --cached --name-only
-# Expected: sdd/specs/<feature-name>.spec.md [+ sdd/state/<FEAT-ID>/design_research/*] [+ sdd/state/<FEAT-ID>/intake/*]
+# Expected: sdd/specs/<feature-name>.spec.md [+ sdd/state/<FEAT-ID>/design_research/*] [+ sdd/state/<FEAT-ID>/intake/*] [+ sdd/state/jira-auto/spec/<feature-name>.json]
 # If ANY other files appear, run "git reset HEAD" and start over
 
 # 4. Commit
@@ -664,7 +817,17 @@ git commit -m "sdd: add spec for FEAT-<ID> — <feature-name>"
 #    so /sdd-start, sdd-worker and every worker launch cannot see an unpushed spec.
 #    The pull takes in the reserve_ids ledger commit, which is already on origin/<BASE>.
 BASE=$(git rev-parse --abbrev-ref HEAD)   # the branch the spec commit just landed on
-git pull --no-rebase --no-edit origin "$BASE" && git push origin "$BASE"
+published_branch="$BASE"
+if git pull --no-rebase --no-edit origin "$published_branch" && git push origin "$published_branch"; then
+  if ! parrot sdd jira dispatch --ref "$published_branch"; then
+    echo "⚠️  Jira publication is pending/conflicted. Retry: parrot sdd jira dispatch --ref \"$published_branch\""
+  fi
+  # dispatch may push a metadata commit to the branch: fast-forward before any later push
+  git pull --ff-only origin "$published_branch" || echo "⚠️  Fast-forward failed; run git pull --ff-only origin \"$published_branch\" before the next push."
+else
+  echo "⚠️  The source push failed; Jira dispatch was not attempted."
+  exit 1
+fi
 ```
 
 If the pull or the push fails, do not force anything. Stop and print:
@@ -681,6 +844,7 @@ If the pull or the push fails, do not force anything. Stop and print:
 
    Feature ID: FEAT-<ID>
    Module graph: <M> modules, <E> dependency edges, exclusive: <modules or "none">
+   Ladder: reuse <a> · stdlib/platform <b> · dependency <c> · single change <d> · new <e> · deferred <k> · est. new LOC <n>
    Design research: <N> suggestions — <C> confirmed / <R> rejected / <E> escalated   (model <MODEL>)
    # or:  Design research: skipped (<SKIP_REASON>)
    Intake: research <depth> (confidence <c> | degraded | skipped), rounds <n>, open questions <m>, Jira <KEY | created KEY | none>
